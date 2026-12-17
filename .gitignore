@@ -1,0 +1,17 @@
+# Rahasia & Environment
+.streamlit/secrets.toml
+.env
+*.env
+
+# Virtual Environment & Cache Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# File sementara & OS
+.DS_Store
+Thumbs.db
+*.tmp
+*.log
