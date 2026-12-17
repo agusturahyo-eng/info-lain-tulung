@@ -21,8 +21,9 @@ st.set_page_config(
 
 CUSTOM_CSS = """
 <style>
-.block-container {
-    padding-top: 1.4rem;
+.block-container,
+[data-testid="stMainBlockContainer"] {
+    padding-top: 4.5rem;
     padding-bottom: 2rem;
 }
 .idpel-preview {
@@ -185,7 +186,7 @@ def _focus_input_script(aria_prefix: str, focus_token: str, select_text: bool = 
                     const label = el.getAttribute('aria-label') || '';
                     if (label.startsWith(prefix) && !el.disabled) {{
                         parentWin.__entriFocusToken = token;
-                        el.focus();
+                        el.focus({{ preventScroll: true }});
                         if (doSelect && el.value) {{
                             el.select();
                         }}
@@ -207,13 +208,13 @@ def _focus_input_script(aria_prefix: str, focus_token: str, select_text: bool = 
 
 def _render_recent_and_download(client) -> None:
     """Menampilkan ringkasan riwayat terbaru dan tombol download Excel/CSV di halaman Entri."""
-    try:
-        all_rows = db.list_all_history(client)
-    except Exception:
-        return
-
     st.divider()
     st.markdown("### 📥 Hasil Entrian & Download")
+    try:
+        all_rows = db.list_all_history(client)
+    except Exception as exc:
+        st.error(db.explain_supabase_error(exc))
+        return
     if not all_rows:
         st.info("Belum ada data tersimpan di Riwayat Pencarian.")
         return
@@ -683,11 +684,10 @@ def main() -> None:
         st.session_state["nav_page"] = NAV_PAGES[0]
 
     selected_page = st.radio(
-        "Navigasi",
+        "Menu Navigasi",
         options=NAV_PAGES,
         key="nav_page",
         horizontal=True,
-        label_visibility="collapsed",
     )
     st.divider()
 
