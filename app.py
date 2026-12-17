@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+import json
 import os
 from typing import Any
 
@@ -157,7 +158,90 @@ def _apply_pending_entry_state() -> None:
             st.session_state["entry_prefix"] = "MANUAL"
             st.session_state["entry_suffix"] = clean
         st.session_state["entry_active_idpel"] = clean
+        st.session_state["entry_just_prefilled"] = True
         st.session_state["entry_form_nonce"] += 1
+
+
+def _focus_input_script(aria_prefix: str, focus_token: str, select_text: bool = False) -> None:
+    """Memindahkan fokus keyboard ke input tertentu agar alur Enter-Enter berjalan tanpa mouse."""
+    prefix_js = json.dumps(aria_prefix)
+    token_js = json.dumps(focus_token)
+    select_js = "true" if select_text else "false"
+    html = f"""
+    <!-- focus-{focus_token} -->
+    <script>
+    (function() {{
+        try {{
+            const parentWin = window.parent;
+            const doc = parentWin.document;
+            const token = {token_js};
+            if (parentWin.__entriFocusToken === token) return;
+            const prefix = {prefix_js};
+            const doSelect = {select_js};
+            let tries = 0;
+            function attemptFocus() {{
+                const inputs = doc.querySelectorAll('input');
+                for (const el of inputs) {{
+                    const label = el.getAttribute('aria-label') || '';
+                    if (label.startsWith(prefix) && !el.disabled) {{
+                        parentWin.__entriFocusToken = token;
+                        el.focus();
+                        if (doSelect && el.value) {{
+                            el.select();
+                        }}
+                        return;
+                    }}
+                }}
+                tries += 1;
+                if (tries < 8) {{
+                    setTimeout(attemptFocus, 60);
+                }}
+            }}
+            setTimeout(attemptFocus, 50);
+        }} catch (e) {{}}
+    }})();
+    </script>
+    """
+    st.iframe(html, height=1)
+
+
+def _render_recent_and_download(client) -> None:
+    """Menampilkan ringkasan riwayat terbaru dan tombol download Excel/CSV di halaman Entri."""
+    try:
+        all_rows = db.list_all_history(client)
+    except Exception:
+        return
+
+    st.divider()
+    st.markdown("### 📥 Hasil Entrian & Download")
+    if not all_rows:
+        st.info("Belum ada data tersimpan di Riwayat Pencarian.")
+        return
+
+    st.write(f"Total tersimpan di Supabase: **{len(all_rows)}** data (menampilkan 5 terbaru di bawah).")
+    df_all = db.history_rows_to_dataframe(all_rows).drop(columns=["ID"], errors="ignore")
+
+    col_d1, col_d2, _ = st.columns([1.4, 1.4, 2.2])
+    with col_d1:
+        st.download_button(
+            "📥 Download Excel (.xlsx)",
+            data=db.export_history_to_excel_bytes(all_rows),
+            file_name="riwayat_pencarian_ppob.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            width="stretch",
+            key="entry_dl_xlsx",
+        )
+    with col_d2:
+        st.download_button(
+            "📥 Download CSV (.csv)",
+            data=df_all.to_csv(index=False).encode("utf-8-sig"),
+            file_name="riwayat_pencarian_ppob.csv",
+            mime="text/csv",
+            width="stretch",
+            key="entry_dl_csv",
+        )
+
+    st.dataframe(df_all.head(5), width="stretch", hide_index=True)
 
 
 def _render_customer_detail_card(customer: dict[str, Any]) -> None:
@@ -191,11 +275,13 @@ def _render_customer_detail_card(customer: dict[str, Any]) -> None:
 def _render_entri_page(client) -> None:
     """Halaman utama: Pencarian IDPEL & Input Keterangan (pengganti sheet Pencarian_idpel)."""
     _apply_pending_entry_state()
+    just_prefilled = st.session_state.pop("entry_just_prefilled", False)
+    nonce = st.session_state.get("entry_form_nonce", 0)
 
     st.subheader("📝 Panel Pencarian IDPEL & Input Keterangan")
     st.caption(
-        "Alur cepat: Pilih awalan IDPEL -> Ketik angka belakang (7 digit) -> "
-        "Cek data pelanggan & duplikat -> Isi Keterangan Baru -> Simpan & Reset."
+        "Alur cepat (tanpa mouse): Ketik angka belakang -> **Enter** (kursor otomatis pindah ke Keterangan) -> "
+        "**Enter** lagi untuk Simpan & Reset."
     )
 
     flash_msg = st.session_state.pop("flash_saved", None)
@@ -227,6 +313,11 @@ def _render_entri_page(client) -> None:
             st.session_state["pending_entry_reset"] = True
             st.rerun()
 
+    auto_save = st.checkbox(
+        "⚡ Mode 1x Enter (langsung simpan '-' otomatis saat IDPEL ditemukan)",
+        key="entry_auto_save",
+    )
+
     converted_idpel = db.format_idpel(prefix, suffix_raw)
     if converted_idpel:
         st.session_state["entry_active_idpel"] = converted_idpel
@@ -237,7 +328,9 @@ def _render_entri_page(client) -> None:
         )
     else:
         st.session_state["entry_active_idpel"] = ""
-        st.info("Ketik angka belakang IDPEL di atas (lalu tekan Enter) untuk mencari data pelanggan.")
+        st.info("Ketik angka belakang IDPEL di atas lalu tekan **Enter** untuk mencari data pelanggan.")
+        _focus_input_script("Masukkan Angka Belakang", f"suffix-empty-{nonce}")
+        _render_recent_and_download(client)
         return
 
     try:
@@ -246,16 +339,18 @@ def _render_entri_page(client) -> None:
             duplicate = db.check_history_duplicate(client, converted_idpel) if customer else None
     except Exception as exc:
         st.error(db.explain_supabase_error(exc))
+        _render_recent_and_download(client)
         return
 
     if not customer:
         st.warning(f"DATA TIDAK DITEMUKAN untuk IDPEL `{converted_idpel}` di tabel `{db.MASTER_TABLE}`.")
+        _focus_input_script("Masukkan Angka Belakang", f"suffix-notfound-{converted_idpel}", select_text=True)
+        _render_recent_and_download(client)
         return
 
-    _render_customer_detail_card(customer)
-    st.write("")
-
     if duplicate:
+        _render_customer_detail_card(customer)
+        st.write("")
         waktu_dup = db.format_timestamp_wib(duplicate.get("waktu_input"))
         ket_dup = db.safe_str(duplicate.get("keterangan_baru"), "-")
         st.warning(
@@ -263,13 +358,31 @@ def _render_entri_page(client) -> None:
             f"sudah pernah disimpan di Riwayat Pencarian pada **{waktu_dup}** "
             f"dengan keterangan: **`{ket_dup}`**."
         )
+        _focus_input_script("Masukkan Angka Belakang", f"suffix-dup-{converted_idpel}", select_text=True)
+        _render_recent_and_download(client)
         return
 
-    nonce = st.session_state.get("entry_form_nonce", 0)
+    if auto_save and not just_prefilled:
+        try:
+            saved = db.save_to_history(client, customer, "-")
+            st.session_state["flash_saved"] = (
+                f"✅ Tersimpan otomatis (1x Enter): **{saved['idpel']}** ({saved['nama']}) | "
+                f"Keterangan: `{saved['keterangan_baru']}`"
+            )
+            st.session_state["pending_entry_reset"] = True
+            st.rerun()
+        except Exception as exc:
+            st.error(db.explain_supabase_error(exc))
+            _render_recent_and_download(client)
+            return
+
+    _render_customer_detail_card(customer)
+    st.write("")
+
     with st.form(f"save_history_form_{nonce}", clear_on_submit=True):
         ket_baru = st.text_input(
-            "Keterangan Baru (kosongkan untuk otomatis diisi '-')",
-            placeholder="Ketik keterangan di sini lalu tekan Enter atau klik Simpan...",
+            "Keterangan Baru (tekan Enter langsung untuk '-', atau ketik keterangan lalu Enter)",
+            placeholder="Langsung tekan Enter untuk '-', atau ketik keterangan lalu Enter...",
         )
         submitted = st.form_submit_button(
             "💾 Simpan ke Riwayat & Reset Form",
@@ -289,16 +402,8 @@ def _render_entri_page(client) -> None:
         except Exception as exc:
             st.error(db.explain_supabase_error(exc))
 
-    # Tampilkan 5 entri terakhir di bawah form sebagai konfirmasi visual cepat
-    try:
-        recent = db.list_history(client, limit=5)
-        if recent:
-            st.divider()
-            st.markdown("**5 Riwayat Input Terbaru**")
-            df_recent = db.history_rows_to_dataframe(recent).drop(columns=["ID"], errors="ignore")
-            st.dataframe(df_recent, width="stretch", hide_index=True)
-    except Exception:
-        pass
+    _focus_input_script("Keterangan Baru", f"ket-{converted_idpel}-{nonce}")
+    _render_recent_and_download(client)
 
 
 def _render_search_page(client) -> None:

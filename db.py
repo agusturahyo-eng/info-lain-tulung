@@ -273,6 +273,27 @@ def list_history(
     return resp.data or []
 
 
+def list_all_history(client: Client, batch_size: int = 1000) -> list[dict[str, Any]]:
+    """Mengambil seluruh baris riwayat untuk ekspor Excel/CSV tanpa terpotong limit default."""
+    step = max(100, min(int(batch_size), 1000))
+    all_rows: list[dict[str, Any]] = []
+    offset = 0
+    while True:
+        resp = (
+            client.table(HISTORY_TABLE)
+            .select(HISTORY_SELECT_COLUMNS)
+            .order("waktu_input", desc=True)
+            .range(offset, offset + step - 1)
+            .execute()
+        )
+        batch = resp.data or []
+        all_rows.extend(batch)
+        if len(batch) < step:
+            break
+        offset += step
+    return all_rows
+
+
 def update_history_note(client: Client, record_id: int, new_note: str) -> None:
     """Memperbarui kolom keterangan_baru pada baris riwayat tertentu."""
     ket = safe_str(new_note, "-")
