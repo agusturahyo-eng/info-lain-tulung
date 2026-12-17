@@ -521,8 +521,15 @@ def _render_search_page(client) -> None:
 
 def _render_history_page(client) -> None:
     """Halaman Riwayat Pencarian (pengganti sheet Riwayat_Pencarian)."""
+    if st.session_state.pop("pending_reset_del_all", False):
+        st.session_state["confirm_delete_all_history"] = False
+
     st.subheader("📋 Riwayat Pencarian Tersimpan")
     st.caption("Semua data tersimpan di tabel Supabase `public.riwayat_pencarian` (waktu WIB).")
+
+    flash_hist = st.session_state.pop("flash_history_msg", None)
+    if flash_hist:
+        st.success(flash_hist)
 
     f1, f2, f3 = st.columns([2.5, 0.8, 0.8])
     with f1:
@@ -629,7 +636,33 @@ def _render_history_page(client) -> None:
         ):
             try:
                 deleted = db.delete_history_rows(client, selected_ids)
-                st.success(f"✅ {deleted} baris riwayat berhasil dihapus.")
+                st.session_state["flash_history_msg"] = f"✅ {deleted} baris riwayat berhasil dihapus."
+                st.rerun()
+            except Exception as exc:
+                st.error(db.explain_supabase_error(exc))
+
+    st.write("")
+    with st.expander("⚠️ Hapus Semua Riwayat Pencarian"):
+        st.warning(
+            "Tindakan ini akan menghapus **SEMUA** data di tabel `riwayat_pencarian` "
+            "secara permanen (master data pelanggan `dataplg3` tidak ikut terhapus)."
+        )
+        confirm_all = st.checkbox(
+            "Saya yakin ingin menghapus SEMUA riwayat pencarian",
+            key="confirm_delete_all_history",
+        )
+        if st.button(
+            "🔥 Hapus Semua Riwayat",
+            disabled=not confirm_all,
+            type="primary",
+            key="btn_delete_all_history",
+        ):
+            try:
+                deleted_count = db.delete_all_history(client)
+                st.session_state["flash_history_msg"] = (
+                    f"✅ Semua riwayat pencarian ({deleted_count} baris) berhasil dihapus."
+                )
+                st.session_state["pending_reset_del_all"] = True
                 st.rerun()
             except Exception as exc:
                 st.error(db.explain_supabase_error(exc))

@@ -319,6 +319,12 @@ def delete_history_rows(client: Client, record_ids: list[int]) -> int:
     return len(resp.data or clean_ids)
 
 
+def delete_all_history(client: Client) -> int:
+    """Menghapus seluruh baris pada tabel public.riwayat_pencarian."""
+    resp = client.table(HISTORY_TABLE).delete().gt("id", 0).execute()
+    return len(resp.data or [])
+
+
 def history_rows_to_dataframe(rows: list[dict[str, Any]]) -> pd.DataFrame:
     """Mengubah daftar dict riwayat menjadi DataFrame dengan header gaya Excel."""
     records = []
